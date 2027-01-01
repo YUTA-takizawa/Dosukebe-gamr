@@ -12,6 +12,7 @@ export const NG_TAGS = {
   s: '恥ずかしいセリフ',
   e: '目隠し',
   c: 'コスプレ',
+  x: 'セックス',
 } as const;
 export type Tag = keyof typeof NG_TAGS;
 
