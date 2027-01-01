@@ -21,7 +21,11 @@ const save = (key: string, v: unknown) => localStorage.setItem(`nd.${key}`, JSON
 export const settings = load<Settings>('settings', { names: { m: '', f: '' }, level: 1, size: 45, sound: true });
 export const saveSettings = () => save('settings', settings);
 
-export let positions = load<string[]>('positions', POSITIONS);
+const OLD_DEFAULTS = ['正常位', '騎乗位', '後背位', '側位', '対面座位', '背面座位', '立位', '寝バック'];
+/** 四十八手が1つもない以前の一覧は、自分で追加した名前を残して四十八手に入れ替える。 */
+export const upgradePositions = (list: string[]) => (list.some((p) => POSITIONS.includes(p)) ? list : [...POSITIONS, ...list.filter((p) => !OLD_DEFAULTS.includes(p))]);
+
+export let positions = upgradePositions(load<string[]>('positions', POSITIONS));
 export function setPositions(next: string[]) {
   save('positions', next);
   positions = next;
