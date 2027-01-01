@@ -2,7 +2,7 @@ import { registerSW } from 'virtual:pwa-register';
 import './style.css';
 import { POSITIONS } from './data/positions';
 import { allCards, newId, validateOverrides } from './cards';
-import { draw, makeBoard, NG_LIMIT, PASSES, pick, roulette, tagLabels, TILE_MARK, type Tile } from './game';
+import { CHANCE_TEXT, draw, makeBoard, mischief, NG_LIMIT, PASSES, pick, roulette, skinship, STAGES, stageOf, stripText, tagLabels, TILE_MARK, type Board, type Chance } from './game';
 import { overrides, positions, saveSettings, setOverrides, setPositions, settings, upgradePositions } from './store';
 import { KINDS, LEVELS, NG_TAGS, WHO, type Card, type Gender, type Kind, type Level, type Tag, type Who } from './types';
 
@@ -116,7 +116,10 @@ function setupScreen() {
     h('h2', { textContent: '名前と設定' }),
     input('m'),
     input('f'),
-    choices<Level>('過激さ', [[1, LEVELS[1]], [2, LEVELS[2]], [3, LEVELS[3]]], settings.level, (v) => (settings.level = v)),
+    choices<Level>('過激さ(上限。序盤から段階的に上がります)', [[1, LEVELS[1]], [2, LEVELS[2]], [3, LEVELS[3]]], settings.level, (v) => (settings.level = v)),
+    ...(['m', 'f'] as const).map((g) =>
+      h('label', {}, `${WHO[g]}が着ている服の枚数`, select(Array.from({ length: 10 }, (_, i) => [i + 1, `${i + 1}枚`] as [number, string]), settings.clothes[g], (v) => (settings.clothes[g] = Number(v)))),
+    ),
     choices<30 | 45 | 60>('マス数', [[30, '30'], [45, '45'], [60, '60']], settings.size, (v) => (settings.size = v)),
     button('次へ(NG設定)', () => {
       saveSettings();
@@ -182,12 +185,19 @@ function tvScreen(banned: Set<Tag>) {
 
 // ---------- S6 すごろく ----------
 interface Game {
-  board: Tile[];
+  board: Board;
   cards: Card[];
   banned: Set<Tag>;
   used: Set<string>;
   pos: Record<Gender, number>;
   pass: Record<Gender, number>;
+  /** 脱衣の予定の残り枚数 */
+  clothes: Record<Gender, number>;
+  /** 通過済みの脱衣マスの数 */
+  passed: Record<Gender, number>;
+  checked: number;
+  jama: Gender | null;
+  again: boolean;
   turn: Gender;
   busy: boolean;
   moving: boolean;
@@ -198,7 +208,10 @@ let game: Game | null = null;
 const FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 
 function startGame(banned: Set<Tag>) {
-  game = { board: makeBoard(settings.size), cards: allCards(overrides), banned, used: new Set(), pos: { m: 0, f: 0 }, pass: { m: PASSES, f: PASSES }, turn: pick<Gender>(['m', 'f']), busy: false, moving: false, dice: '⚀', log: '' };
+  const clothes = { ...settings.clothes };
+  // 脱衣がNGなら、脱衣マスは置かない
+  const board = makeBoard(settings.size, banned.has('u') ? 0 : Math.max(clothes.m, clothes.f));
+  game = { board, cards: allCards(overrides), banned, used: new Set(), pos: { m: 0, f: 0 }, pass: { m: PASSES, f: PASSES }, clothes, passed: { m: 0, f: 0 }, checked: 0, jama: null, again: false, turn: pick<Gender>(['m', 'f']), busy: false, moving: false, dice: '⚀', log: '' };
   boardScreen();
 }
 
@@ -210,16 +223,21 @@ landscape.addEventListener('change', () => {
   if (open) app.append(open);
 });
 
+const stage = (p: Gender) => stageOf(game!.pos[p], game!.board.tiles.length);
+/** 段階に合わせて上がり、選んだ過激さが上限。 */
+const levelFor = (p: Gender) => Math.min(stage(p), settings.level) as Level;
+
 /** 進む向きが行ごとに折り返すマス目を描く。 */
 function boardView(g: Game) {
   const cols = landscape.matches ? 10 : 5;
-  const cells = g.board.map((tile, i) => {
+  const size = g.board.tiles.length;
+  const cells = g.board.tiles.map((tile, i) => {
     const row = Math.floor(i / cols);
     const col = row % 2 ? cols - 1 - (i % cols) : i % cols;
-    const cell = h('div', { className: `cell ${tile}` }, h('span', { textContent: TILE_MARK[tile] }));
-    if (i > 0 && i < g.board.length - 1) cell.append(h('small', { textContent: String(i) }));
+    const cell = h('div', { className: `cell ${tile} s${stageOf(i, size)}` }, h('span', { textContent: TILE_MARK[tile] }));
+    if (i > 0 && i < size - 1) cell.append(h('small', { textContent: String(i) }));
     // 次のマスへの道。行の端では下へ折り返す
-    if (i < g.board.length - 1) cell.classList.add((i + 1) % cols === 0 ? 'to-down' : row % 2 ? 'to-left' : 'to-right');
+    if (i < size - 1) cell.classList.add((i + 1) % cols === 0 ? 'to-down' : row % 2 ? 'to-left' : 'to-right');
     cell.style.gridArea = `${row + 1} / ${col + 1}`;
     if (g.pos[g.turn] === i) cell.classList.add('current', g.turn);
     const here = (['m', 'f'] as const).filter((p) => g.pos[p] === i);
@@ -235,17 +253,20 @@ function boardScreen() {
   const g = game!;
   const board = boardView(g);
   const die = h('div', { className: 'die', textContent: g.dice });
-  const roll = button('サイコロを振る', () => void rollDice(die, roll));
+  const roll = button('サイコロを振る', () => void takeTurn());
   roll.disabled = g.busy;
+  const status = (p: Gender) => `${name(p)}: パス${g.pass[p]}${g.banned.has('u') ? '' : ` / 服${g.clothes[p]}`}${g.jama === p ? ' / 👿' : ''}`;
   const side = h(
     'aside',
     {},
+    h('p', { className: `stage s${stage(g.turn)}`, textContent: STAGES[stage(g.turn)] }),
     h('h2', { className: g.turn, textContent: `${name(g.turn)}の番` }),
     die,
     roll,
-    h('p', { className: 'note', textContent: `パス残り ${name('m')} ${g.pass.m} / ${name('f')} ${g.pass.f}` }),
+    h('p', { className: 'note', textContent: status('m') }),
+    h('p', { className: 'note', textContent: status('f') }),
     h('p', { className: 'note', textContent: g.log }),
-    h('p', { className: 'note legend', textContent: '番号の順に道を進みます。♥お題 ✕罰 ◎ルーレット »進む «戻る ★ゴール' }),
+    h('p', { className: 'note legend', textContent: '♥お題 ✕罰 ？チャンス ◎ルーレット 脱:通過で脱衣 駅:決算 »進む «戻る ★ゴール 👿おじゃま神' }),
   );
   app.replaceChildren(h('main', { className: 'game' }, board, side));
   board.children[g.pos[g.turn]].scrollIntoView({ block: 'center' });
@@ -253,78 +274,7 @@ function boardScreen() {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** 手番の駒を目的地まで1マスずつ動かす。 */
-async function walk(to: number) {
-  const g = game!;
-  const p = g.turn;
-  const dir = Math.sign(to - g.pos[p]);
-  g.moving = true;
-  while (g.pos[p] !== to) {
-    g.pos[p] += dir;
-    effect([dir > 0 ? 440 + g.pos[p] * 4 : 260], 25);
-    boardScreen();
-    await wait(380);
-  }
-  g.moving = false;
-  boardScreen();
-}
-
-async function rollDice(die: HTMLElement, roll: HTMLButtonElement) {
-  const g = game!;
-  if (g.busy) return;
-  g.busy = roll.disabled = true;
-  let n = 1;
-  for (let i = 0; i < 8; i++) {
-    n = 1 + Math.floor(Math.random() * 6);
-    die.textContent = g.dice = FACES[n - 1];
-    effect([300 + n * 40], 15);
-    await wait(90);
-  }
-  g.log = `${name(g.turn)}は ${n} マス進んだ`;
-  const goal = g.board.length - 1;
-  boardScreen();
-  await wait(500);
-  await walk(Math.min(g.pos[g.turn] + n, goal));
-  await wait(400);
-  await resolveTile();
-}
-
-async function resolveTile(moved = false) {
-  const g = game!;
-  const p = g.turn;
-  const goal = g.board.length - 1;
-  let tile = g.board[g.pos[p]];
-  if (tile === 'goal') return goalScreen(p);
-  // 移動は1回だけ。移動先が進む・戻る・スタートならお題にする
-  if (moved && (tile === 'fwd' || tile === 'back' || tile === 'start')) tile = 'odai';
-  if (tile === 'odai' || tile === 'batsu') return cardModal(tile, p, endTurn);
-  if (tile === 'roulette') return rouletteModal(p, endTurn);
-  // 進む・戻るは移動してから、移動先のカードを出す
-  const step = (1 + Math.floor(Math.random() * 3)) * (tile === 'fwd' ? 1 : -1);
-  const to = Math.max(0, Math.min(g.pos[p] + step, goal - 1));
-  const count = Math.abs(to - g.pos[p]);
-  const verb = step > 0 ? '進む' : '戻る';
-  effect(step > 0 ? [500, 700, 900] : [400, 300, 200], [80, 60, 80]);
-  const popup = modal(
-    h('p', { className: `tag ${tile}`, textContent: `${TILE_MARK[tile]} ${name(p)}` }),
-    h('p', { className: `big ${tile}`, textContent: `${count}マス${verb}!` }),
-  );
-  await wait(2200);
-  popup.remove();
-  g.log = `${name(p)}は ${count} マス${step > 0 ? '進んだ' : '戻った'}`;
-  await walk(to);
-  await wait(500);
-  await resolveTile(true);
-}
-
-function endTurn() {
-  const g = game!;
-  g.turn = other(g.turn);
-  g.busy = false;
-  boardScreen();
-}
-
-// ---------- カードとルーレット ----------
+// ---------- カード ----------
 function modal(...children: Child[]) {
   const box = h('div', { className: 'overlay' }, h('div', { className: 'card' }, ...children));
   app.querySelector('.overlay')?.remove();
@@ -353,52 +303,217 @@ function timer(sec: number) {
 }
 
 /** できた / パス の共通ボタン。パスを使い切ると表示されない。 */
-function answer(p: Gender, done: () => void, passed: () => void) {
+function answer(p: Gender, resolve: (done: boolean) => void) {
   const g = game!;
-  const close = (fn: () => void) => () => {
+  const close = (done: boolean) => () => {
     app.querySelector('.overlay')?.remove();
-    fn();
+    resolve(done);
   };
   return h(
     'div',
     { className: 'choices' },
-    button('できた', close(done)),
+    button('できた', close(true)),
     g.pass[p] > 0 &&
-      button(`パス(${g.pass[p]})`, close(() => {
+      button(`パス(${g.pass[p]})`, () => {
         g.pass[p]--;
-        passed();
-      }), 'sub'),
+        close(false)();
+      }, 'sub'),
   );
 }
 
-function cardModal(kind: Kind, p: Gender, next: () => void, title = KINDS[kind]) {
+/** カードを出して答えを待つ。pがパスを使う人。 */
+const prompt = (p: Gender, ...children: Child[]) => new Promise<boolean>((resolve) => modal(...children, answer(p, resolve)));
+
+/** 操作なしで消えるお知らせ。 */
+async function announce(title: string, big: string, cls: string) {
+  const popup = modal(h('p', { className: `tag ${cls}`, textContent: title }), h('p', { className: `big ${cls}`, textContent: big }));
+  await wait(2200);
+  popup.remove();
+}
+
+const fill = (text: string, p: Gender) => text.replaceAll('{you}', name(other(p)));
+
+function cardPrompt(kind: Kind, p: Gender, level: Level, title = KINDS[kind]) {
   const g = game!;
-  const card = draw(g.cards, kind, settings.level, p, g.banned, g.used);
+  const card = draw(g.cards, kind, level, p, g.banned, g.used);
   effect(kind === 'batsu' ? [220, 180, 140] : [520, 660, 880], kind === 'batsu' ? [120, 60, 120] : 80);
-  modal(
-    h('p', { className: `tag ${kind}`, textContent: `${title} ・ ${name(p)} ・ ${LEVELS[settings.level]}` }),
-    h('p', { className: 'text', textContent: card.text.replaceAll('{you}', name(other(p))) }),
+  return prompt(
+    p,
+    h('p', { className: `tag ${kind}`, textContent: `${title} ・ ${name(p)} ・ ${LEVELS[level]}` }),
+    h('p', { className: 'text', textContent: fill(card.text, p) }),
+    card.tags.includes('u') && h('p', { className: 'note', textContent: `脱ぐ服がなければ: ${fill(skinship(g.banned), p)}` }),
     card.sec > 0 && timer(card.sec),
-    answer(p, next, next),
   );
 }
 
-function rouletteModal(p: Gender, next: () => void) {
-  const r = roulette(settings.level, game!.banned);
+/** 1枚脱ぐ。予定の服がなければ、タイマーつきのスキンシップ。 */
+async function strip(p: Gender, title: string) {
+  const g = game!;
+  const has = g.clothes[p] > 0;
+  const alt = fill(skinship(g.banned), p);
+  effect([660, 520, 880], [100, 60, 100]);
+  const done = await prompt(
+    p,
+    h('p', { className: 'tag batsu', textContent: `${title} ・ ${name(p)}` }),
+    h('p', { className: 'text', textContent: has ? fill(stripText(stage(p), g.banned), p) : alt }),
+    has ? h('p', { className: 'note', textContent: `脱ぐ服がなければ: ${alt}` }) : timer(30),
+  );
+  if (done && has) g.clothes[p]--;
+}
+
+function roulettePrompt(p: Gender) {
+  const r = roulette(levelFor(p), game!.banned);
   const slots = [h('b'), h('b'), h('b')];
   const result = h('div');
   const lists = [r.who.map(name), r.where, r.what];
   modal(h('p', { className: 'tag odai', textContent: `ルーレット ・ ${name(p)}が回す` }), h('p', { className: 'text roulette' }, slots[0], 'が、相手の', slots[1], 'を', slots[2]), result);
-  let i = 0;
-  const id = window.setInterval(() => {
-    slots.forEach((s, k) => (s.textContent = pick(lists[k])));
-    effect([600], 10);
-    if (++i < 14) return;
-    clearInterval(id);
-    // 実行する人(抽選された人)のパスを使う
-    const who: Gender = slots[0].textContent === name('m') ? 'm' : 'f';
-    result.append(answer(who, next, next));
-  }, 100);
+  return new Promise<boolean>((resolve) => {
+    let i = 0;
+    const id = window.setInterval(() => {
+      slots.forEach((s, k) => (s.textContent = pick(lists[k])));
+      effect([600], 10);
+      if (++i < 14) return;
+      clearInterval(id);
+      // 実行する人(抽選された人)のパスを使う
+      result.append(answer(slots[0].textContent === name('m') ? 'm' : 'f', resolve));
+    }, 100);
+  });
+}
+
+// ---------- 進行 ----------
+/** 通過した脱衣マスと駅を処理する。入れ替えで飛び越えた分もここで拾う。 */
+async function passEvents(p: Gender) {
+  const g = game!;
+  const { strips, checks } = g.board;
+  while (g.passed[p] < strips.length && strips[g.passed[p]] <= g.pos[p]) {
+    g.passed[p]++;
+    await strip(p, '脱衣マス');
+    boardScreen();
+  }
+  // 駅は先に着いた人だけ
+  while (g.checked < checks.length && checks[g.checked] <= g.pos[p]) {
+    g.checked++;
+    const loser = other(p);
+    g.pass[p]++;
+    g.jama = loser;
+    await announce(`${STAGES[g.checked as Level]}の決算`, `${name(p)}が一番乗り!`, 'fwd');
+    const title = `決算: ご褒美で${name(p)}はパス+1。おじゃま神は${name(loser)}へ`;
+    if (g.banned.has('u')) await cardPrompt('batsu', loser, levelFor(p), title);
+    else await strip(loser, title);
+    boardScreen();
+  }
+}
+
+/** おじゃま神は、相手を追い越すと移る。 */
+async function passJama() {
+  const g = game!;
+  const who = g.jama;
+  if (!who || g.pos[who] <= g.pos[other(who)]) return;
+  g.jama = other(who);
+  await announce('追い越した!', `おじゃま神が${name(g.jama)}へ`, 'back');
+}
+
+/** 駒を目的地まで1マスずつ動かす。 */
+async function walk(p: Gender, to: number) {
+  const g = game!;
+  const dir = Math.sign(to - g.pos[p]);
+  while (g.pos[p] !== to) {
+    g.pos[p] += dir;
+    effect([dir > 0 ? 440 + g.pos[p] * 4 : 260], 25);
+    g.moving = true;
+    boardScreen();
+    await wait(380);
+    g.moving = false;
+    if (dir > 0) await passEvents(p);
+  }
+  boardScreen();
+  await passJama();
+}
+
+const goalIndex = () => game!.board.tiles.length - 1;
+
+async function takeTurn() {
+  const g = game!;
+  if (g.busy) return;
+  g.busy = true;
+  boardScreen();
+  const p = g.turn;
+  if (g.jama === p) {
+    await prompt(p, h('p', { className: 'tag batsu', textContent: `👿 おじゃま神 ・ ${name(p)}` }), h('p', { className: 'text', textContent: fill(mischief(stage(p), g.banned), p) }));
+    boardScreen();
+  }
+  let n = 1;
+  for (let i = 0; i < 8; i++) {
+    n = 1 + Math.floor(Math.random() * 6);
+    g.dice = FACES[n - 1];
+    app.querySelector('.die')!.textContent = g.dice;
+    effect([300 + n * 40], 15);
+    await wait(90);
+  }
+  g.log = `${name(p)}は ${n} マス進んだ`;
+  boardScreen();
+  await wait(500);
+  await walk(p, Math.min(g.pos[p] + n, goalIndex()));
+  await wait(400);
+  await resolveTile(p);
+}
+
+async function resolveTile(p: Gender, moved = false): Promise<void> {
+  const g = game!;
+  if (g.pos[p] >= goalIndex()) return goalScreen(p);
+  let tile = g.board.tiles[g.pos[p]];
+  // 脱衣と駅は通過時に済んでいる。移動は1回だけで、移動先が移動マスならお題にする
+  if (tile === 'start' || tile === 'strip' || tile === 'check' || (moved && (tile === 'fwd' || tile === 'back' || tile === 'chance'))) tile = 'odai';
+  if (tile === 'odai' || tile === 'batsu') await cardPrompt(tile, p, levelFor(p));
+  else if (tile === 'roulette') await roulettePrompt(p);
+  else if (tile === 'chance') return chance(p);
+  else {
+    const step = (1 + Math.floor(Math.random() * 3)) * (tile === 'fwd' ? 1 : -1);
+    const to = Math.max(0, Math.min(g.pos[p] + step, goalIndex() - 1));
+    const count = Math.abs(to - g.pos[p]);
+    effect(step > 0 ? [500, 700, 900] : [400, 300, 200], [80, 60, 80]);
+    await announce(`${TILE_MARK[tile]} ${name(p)}`, `${count}マス${step > 0 ? '進む' : '戻る'}!`, tile);
+    g.log = `${name(p)}は ${count} マス${step > 0 ? '進んだ' : '戻った'}`;
+    await walk(p, to);
+    await wait(500);
+    return resolveTile(p, true);
+  }
+  endTurn();
+}
+
+async function chance(p: Gender) {
+  const g = game!;
+  const you = other(p);
+  const options: Chance[] = ['swap', 'pass', 'order', 'punish', 'forward', 'again'];
+  if (g.jama !== you) options.push('jama');
+  if (!g.banned.has('u') && g.clothes[you] > 0) options.push('strip');
+  const kind = pick(options);
+  effect([523, 784, 1046], [60, 40, 60]);
+  await announce(`？チャンスカード ・ ${name(p)}`, fill(CHANCE_TEXT[kind], p), 'fwd');
+  if (kind === 'swap') {
+    [g.pos.m, g.pos.f] = [g.pos.f, g.pos.m];
+    boardScreen();
+    await wait(600);
+    await passEvents(p);
+    await passEvents(you);
+  } else if (kind === 'pass') g.pass[p]++;
+  else if (kind === 'order') await prompt(p, h('p', { className: 'text', textContent: fill('{you}にお願いを1つして、叶えてもらう', p) }));
+  else if (kind === 'punish') await cardPrompt('batsu', you, levelFor(p));
+  else if (kind === 'forward') {
+    await walk(p, Math.min(g.pos[p] + 4, goalIndex()));
+    return resolveTile(p, true);
+  } else if (kind === 'again') g.again = true;
+  else if (kind === 'jama') g.jama = you;
+  else await strip(you, 'チャンスカード');
+  endTurn();
+}
+
+function endTurn() {
+  const g = game!;
+  if (!g.again) g.turn = other(g.turn);
+  g.again = false;
+  g.busy = false;
+  boardScreen();
 }
 
 // ---------- S7 ゴール ----------
@@ -410,7 +525,7 @@ function goalScreen(winner: Gender) {
       homeScreen();
     }, 'sub'));
   effect([523, 659, 784, 1046], [100, 50, 100, 50, 300]);
-  screen(h('h1', { textContent: '★ ゴール ★' }), h('p', { textContent: `${name(winner)}の勝ち。${name(loser)}は最後の罰です。` }), button('罰カードを引く', () => cardModal('batsu', loser, finish, '最後の罰')));
+  screen(h('h1', { textContent: '★ ゴール ★' }), h('p', { textContent: `${name(winner)}の勝ち。${name(loser)}は最後の罰です。` }), button('罰カードを引く', () => void cardPrompt('batsu', loser, settings.level, '最後の罰').then(finish)));
 }
 
 // ---------- 体位ルーレット ----------
