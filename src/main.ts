@@ -8,7 +8,7 @@ import { KINDS, LEVELS, NG_TAGS, WHO, type Card, type Gender, type Kind, type Le
 const PASSCODE = '0000';
 
 // 体位の参考ページ。空の間はボタンを出さない
-const REFERENCE_URL: string = '';
+const REFERENCE_URL: string = 'https://shc.lovecosmetic.jp/jiten_teku.html';
 
 /** Chromeのテキストフラグメントで、ページ内の同じ名前まで移動する。 */
 const referenceLink = (word: string) =>
