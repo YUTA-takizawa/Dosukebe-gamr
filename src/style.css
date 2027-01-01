@@ -23,10 +23,24 @@ li { background: #221019; padding: 12px; border-radius: 12px; display: flex; fle
 small { color: #c7a7ba; }
 
 .game { height: 100dvh; display: flex; flex-direction: column; gap: 10px; padding: 10px; }
-.board { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 6px; grid-auto-rows: minmax(54px, 1fr); }
+.board { --gap: 18px; flex: 1; min-height: 0; overflow: auto; display: grid; gap: var(--gap); grid-auto-rows: minmax(54px, 1fr); }
 .cell { position: relative; display: grid; place-items: center; border-radius: 10px; background: #2a1220; font-size: 1.4em; }
 .cell.odai { color: #ff7da0; } .cell.batsu { background: #4a1020; } .cell.roulette { color: #d79bff; }
 .cell.fwd { color: #7fe0b0; } .cell.back { color: #ffb86b; } .cell.goal, .cell.start { background: #7a2a8c; }
+.cell small { position: absolute; top: 2px; left: 6px; font-size: 11px; color: #f6e9ef; }
+/* マス間の道と進む向き */
+.cell[class*='to-']::after { position: absolute; display: grid; place-items: center; color: #ffd1de; font-size: 14px; font-weight: 700; background: #6d3a58; }
+.to-right::after, .to-left::after { top: calc(50% - 9px); width: var(--gap); height: 18px; }
+.to-right::after { content: '›'; left: 100%; }
+.to-left::after { content: '‹'; right: 100%; }
+.to-down::after { content: '⌄'; top: 100%; left: calc(50% - 9px); width: 18px; height: var(--gap); }
+.cell.current { outline: 3px solid #fff; outline-offset: -3px; }
+.cell.current.m { box-shadow: 0 0 16px 4px #4d8dff; } .cell.current.f { box-shadow: 0 0 16px 4px #ff5c85; }
+.pieces i.hop { animation: hop 0.36s ease-out; }
+@keyframes hop { 40% { transform: translateY(-14px) scale(1.35); } }
+.big { font-size: clamp(2.5rem, 12vmin, 6rem); font-weight: 900; margin: 0; animation: pop 0.4s ease-out; }
+.big.fwd { color: #7fe0b0; } .big.back { color: #ffb86b; }
+@keyframes pop { from { transform: scale(0.3); opacity: 0; } }
 .pieces { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 2px; }
 .pieces i { font-style: normal; font-weight: 700; font-size: 0.75em; width: 1.9em; height: 1.9em; border-radius: 50%; display: grid; place-items: center; border: 2px solid #fff; color: #fff; }
 .pieces .m { background: #2767c9; } .pieces .f { background: #d6336c; }

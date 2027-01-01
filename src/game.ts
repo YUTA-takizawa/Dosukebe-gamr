@@ -3,6 +3,7 @@ import { NG_TAGS, type Card, type Gender, type Kind, type Level, type Tag } from
 export type Tile = 'start' | 'odai' | 'batsu' | 'fwd' | 'back' | 'roulette' | 'goal';
 export const TILE_MARK: Record<Tile, string> = { start: '▶', odai: '♥', batsu: '✕', fwd: '»', back: '«', roulette: '◎', goal: '★' };
 export const PASSES = 3;
+export const NG_LIMIT = 3;
 
 const shuffle = <T>(a: T[]) => {
   for (let i = a.length - 1; i > 0; i--) {

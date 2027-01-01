@@ -1,6 +1,6 @@
 import './style.css';
 import { allCards, newId, validateOverrides } from './cards';
-import { draw, makeBoard, PASSES, pick, roulette, tagLabels, TILE_MARK, type Tile } from './game';
+import { draw, makeBoard, NG_LIMIT, PASSES, pick, roulette, tagLabels, TILE_MARK, type Tile } from './game';
 import { overrides, saveSettings, setOverrides, settings } from './store';
 import { KINDS, LEVELS, NG_TAGS, WHO, type Card, type Gender, type Kind, type Level, type Tag, type Who } from './types';
 
@@ -123,13 +123,30 @@ function ngHandover(g: Gender, banned: Set<Tag>) {
 
 function ngScreen(g: Gender, banned: Set<Tag>) {
   const mine = new Set<Tag>();
-  const list = (Object.entries(NG_TAGS) as [Tag, string][]).map(([tag, label]) =>
-    h('label', { className: 'check' }, h('input', { type: 'checkbox', onchange: (e: Event) => ((e.target as HTMLInputElement).checked ? mine.add(tag) : mine.delete(tag)) }), label),
-  );
+  const count = h('p', { className: 'note' });
+  const boxes: HTMLInputElement[] = [];
+  const update = () => {
+    count.textContent = `${mine.size} / ${NG_LIMIT} 個選択中`;
+    boxes.forEach((b) => (b.disabled = !b.checked && mine.size >= NG_LIMIT));
+  };
+  const list = (Object.entries(NG_TAGS) as [Tag, string][]).map(([tag, label]) => {
+    const box = h('input', {
+      type: 'checkbox',
+      onchange: () => {
+        if (box.checked) mine.add(tag);
+        else mine.delete(tag);
+        update();
+      },
+    });
+    boxes.push(box);
+    return h('label', { className: 'check' }, box, label);
+  });
+  update();
   screen(
     h('h2', { textContent: `${name(g)}のNG` }),
-    h('p', { textContent: '出てほしくないものを選んでください。なければそのまま決定。' }),
+    h('p', { textContent: `出てほしくないものを${NG_LIMIT}つまで選んでください。なければそのまま決定。` }),
     h('div', { className: 'checks' }, ...list),
+    count,
     button('決定して隠す', () => {
       mine.forEach((t) => banned.add(t));
       if (g === 'm') ngHandover('f', banned);
@@ -158,6 +175,7 @@ interface Game {
   pass: Record<Gender, number>;
   turn: Gender;
   busy: boolean;
+  moving: boolean;
   dice: string;
   log: string;
 }
@@ -165,13 +183,16 @@ let game: Game | null = null;
 const FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 
 function startGame(banned: Set<Tag>) {
-  game = { board: makeBoard(settings.size), cards: allCards(overrides), banned, used: new Set(), pos: { m: 0, f: 0 }, pass: { m: PASSES, f: PASSES }, turn: pick<Gender>(['m', 'f']), busy: false, dice: '⚀', log: '' };
+  game = { board: makeBoard(settings.size), cards: allCards(overrides), banned, used: new Set(), pos: { m: 0, f: 0 }, pass: { m: PASSES, f: PASSES }, turn: pick<Gender>(['m', 'f']), busy: false, moving: false, dice: '⚀', log: '' };
   boardScreen();
 }
 
 const landscape = matchMedia('(orientation: landscape)');
 landscape.addEventListener('change', () => {
-  if (app.querySelector('.game')) boardScreen();
+  if (!app.querySelector('.game')) return;
+  const open = app.querySelector('.overlay');
+  boardScreen();
+  if (open) app.append(open);
 });
 
 /** 進む向きが行ごとに折り返すマス目を描く。 */
@@ -181,9 +202,13 @@ function boardView(g: Game) {
     const row = Math.floor(i / cols);
     const col = row % 2 ? cols - 1 - (i % cols) : i % cols;
     const cell = h('div', { className: `cell ${tile}` }, h('span', { textContent: TILE_MARK[tile] }));
+    if (i > 0 && i < g.board.length - 1) cell.append(h('small', { textContent: String(i) }));
+    // 次のマスへの道。行の端では下へ折り返す
+    if (i < g.board.length - 1) cell.classList.add((i + 1) % cols === 0 ? 'to-down' : row % 2 ? 'to-left' : 'to-right');
     cell.style.gridArea = `${row + 1} / ${col + 1}`;
+    if (g.pos[g.turn] === i) cell.classList.add('current', g.turn);
     const here = (['m', 'f'] as const).filter((p) => g.pos[p] === i);
-    if (here.length) cell.append(h('div', { className: 'pieces' }, ...here.map((p) => h('i', { className: p, textContent: name(p).slice(0, 1) }))));
+    if (here.length) cell.append(h('div', { className: 'pieces' }, ...here.map((p) => h('i', { className: p === g.turn && g.moving ? `${p} hop` : p, textContent: name(p).slice(0, 1) }))));
     return cell;
   });
   const board = h('div', { className: 'board' }, ...cells);
@@ -205,13 +230,29 @@ function boardScreen() {
     roll,
     h('p', { className: 'note', textContent: `パス残り ${name('m')} ${g.pass.m} / ${name('f')} ${g.pass.f}` }),
     h('p', { className: 'note', textContent: g.log }),
-    h('p', { className: 'note legend', textContent: '♥お題 ✕罰 ◎ルーレット »進む «戻る ★ゴール' }),
+    h('p', { className: 'note legend', textContent: '番号の順に道を進みます。♥お題 ✕罰 ◎ルーレット »進む «戻る ★ゴール' }),
   );
   app.replaceChildren(h('main', { className: 'game' }, board, side));
   board.children[g.pos[g.turn]].scrollIntoView({ block: 'center' });
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 手番の駒を目的地まで1マスずつ動かす。 */
+async function walk(to: number) {
+  const g = game!;
+  const p = g.turn;
+  const dir = Math.sign(to - g.pos[p]);
+  g.moving = true;
+  while (g.pos[p] !== to) {
+    g.pos[p] += dir;
+    effect([dir > 0 ? 440 + g.pos[p] * 4 : 260], 25);
+    boardScreen();
+    await wait(380);
+  }
+  g.moving = false;
+  boardScreen();
+}
 
 async function rollDice(die: HTMLElement, roll: HTMLButtonElement) {
   const g = game!;
@@ -226,26 +267,39 @@ async function rollDice(die: HTMLElement, roll: HTMLButtonElement) {
   }
   g.log = `${name(g.turn)}は ${n} マス進んだ`;
   const goal = g.board.length - 1;
-  g.pos[g.turn] = Math.min(g.pos[g.turn] + n, goal);
   boardScreen();
-  await wait(700);
-  resolveTile();
+  await wait(500);
+  await walk(Math.min(g.pos[g.turn] + n, goal));
+  await wait(400);
+  await resolveTile();
 }
 
-function resolveTile() {
+async function resolveTile(moved = false) {
   const g = game!;
   const p = g.turn;
   const goal = g.board.length - 1;
-  const tile = g.board[g.pos[p]];
+  let tile = g.board[g.pos[p]];
   if (tile === 'goal') return goalScreen(p);
+  // 移動は1回だけ。移動先が進む・戻る・スタートならお題にする
+  if (moved && (tile === 'fwd' || tile === 'back' || tile === 'start')) tile = 'odai';
   if (tile === 'odai' || tile === 'batsu') return cardModal(tile, p, endTurn);
   if (tile === 'roulette') return rouletteModal(p, endTurn);
-  // 進む・戻るは移動だけ(移動先の効果は発動しない)
+  // 進む・戻るは移動してから、移動先のカードを出す
   const step = (1 + Math.floor(Math.random() * 3)) * (tile === 'fwd' ? 1 : -1);
-  g.pos[p] = Math.max(0, Math.min(g.pos[p] + step, goal - 1));
-  g.log = `${name(p)}は ${Math.abs(step)} マス${step > 0 ? '進んだ' : '戻った'}`;
-  effect(step > 0 ? [500, 700] : [300, 200], 60);
-  endTurn();
+  const to = Math.max(0, Math.min(g.pos[p] + step, goal - 1));
+  const count = Math.abs(to - g.pos[p]);
+  const verb = step > 0 ? '進む' : '戻る';
+  effect(step > 0 ? [500, 700, 900] : [400, 300, 200], [80, 60, 80]);
+  const popup = modal(
+    h('p', { className: `tag ${tile}`, textContent: `${TILE_MARK[tile]} ${name(p)}` }),
+    h('p', { className: `big ${tile}`, textContent: `${count}マス${verb}!` }),
+  );
+  await wait(2200);
+  popup.remove();
+  g.log = `${name(p)}は ${count} マス${step > 0 ? '進んだ' : '戻った'}`;
+  await walk(to);
+  await wait(500);
+  await resolveTile(true);
 }
 
 function endTurn() {
