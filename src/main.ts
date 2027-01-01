@@ -1,11 +1,18 @@
 import './style.css';
 import { allCards, newId, validateOverrides } from './cards';
 import { draw, makeBoard, NG_LIMIT, PASSES, pick, roulette, tagLabels, TILE_MARK, type Tile } from './game';
-import { overrides, saveSettings, setOverrides, settings } from './store';
+import { overrides, positions, saveSettings, setOverrides, setPositions, settings } from './store';
 import { KINDS, LEVELS, NG_TAGS, WHO, type Card, type Gender, type Kind, type Level, type Tag, type Who } from './types';
 
 // 公開コードから読めるため保護にはならない(目隠し用)
 const PASSCODE = '0000';
+
+// 体位の参考ページ。空の間はボタンを出さない
+const REFERENCE_URL: string = 'https://shc.lovecosmetic.jp/jiten_teku.html';
+
+/** Chromeのテキストフラグメントで、ページ内の同じ名前まで移動する。 */
+const referenceLink = (word: string) =>
+  h('a', { className: 'link', textContent: '参考ページで見る', href: `${REFERENCE_URL.split('#')[0]}#:~:text=${encodeURIComponent(word).replaceAll('-', '%2D')}`, target: '_blank', rel: 'noopener noreferrer' });
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
@@ -77,7 +84,7 @@ function homeScreen() {
     homeScreen();
   }, 'sub');
   sound.textContent = `音・振動: ${settings.sound ? 'オン' : 'オフ'}`;
-  screen(h('h1', { textContent: 'Night Dice' }), button('はじめる', setupScreen), button('お題の編集', () => editorScreen(), 'sub'), sound, h('p', { className: 'note', textContent: '18歳以上の二人で、合意の上で遊んでください。' }));
+  screen(h('h1', { textContent: 'Night Dice' }), button('はじめる', setupScreen), button('お題の編集', () => editorScreen(), 'sub'), button('体位ルーレット', () => positionScreen({ m: PASSES, f: PASSES }, homeScreen), 'sub'), sound, h('p', { className: 'note', textContent: '18歳以上の二人で、合意の上で遊んでください。' }));
 }
 
 // ---------- S3 名前と設定 ----------
@@ -391,13 +398,76 @@ function rouletteModal(p: Gender, next: () => void) {
 // ---------- S7 ゴール ----------
 function goalScreen(winner: Gender) {
   const loser = other(winner);
-  const finish = () =>
-    screen(h('h1', { textContent: 'おつかれさま' }), h('p', { textContent: `勝者は ${name(winner)}!` }), button('同じ設定でもう一度', () => startGame(game!.banned)), button('ホームへ', () => {
+  const finish = (): void =>
+    screen(h('h1', { textContent: 'おつかれさま' }), h('p', { textContent: `勝者は ${name(winner)}!` }), !game!.banned.has('x') && button('体位ルーレット', () => positionScreen(game!.pass, finish)), button('同じ設定でもう一度', () => startGame(game!.banned)), button('ホームへ', () => {
       game = null;
       homeScreen();
     }, 'sub'));
   effect([523, 659, 784, 1046], [100, 50, 100, 50, 300]);
   screen(h('h1', { textContent: '★ ゴール ★' }), h('p', { textContent: `${name(winner)}の勝ち。${name(loser)}は最後の罰です。` }), button('罰カードを引く', () => cardModal('batsu', loser, finish, '最後の罰')));
+}
+
+// ---------- 体位ルーレット ----------
+/** 回し直しは押した人のパスを1回使う。やめるのはいつでもできる。 */
+function positionScreen(pass: Record<Gender, number>, back: () => void) {
+  const result = h('p', { className: 'big', textContent: '?' });
+  const actions = h('div', { className: 'choices' });
+  const link = h('div', { className: 'choices' });
+  let spinning = false;
+  const spin = async () => {
+    spinning = true;
+    actions.replaceChildren();
+    link.replaceChildren();
+    for (let i = 0; i < 16; i++) {
+      result.textContent = pick(positions);
+      effect([600], 10);
+      await wait(60 + i * 10);
+      if (!result.isConnected) return;
+    }
+    effect([660, 880, 1100], [100, 50, 200]);
+    spinning = false;
+    if (REFERENCE_URL) link.replaceChildren(referenceLink(result.textContent!));
+    actions.replaceChildren(
+      ...(['m', 'f'] as const)
+        .filter((g) => pass[g] > 0)
+        .map((g) =>
+          button(`${name(g)}のパスで回し直す(${pass[g]})`, () => {
+            if (spinning) return;
+            pass[g]--;
+            void spin();
+          }, 'sub'),
+        ),
+    );
+  };
+  const start = button('回す', () => {
+    start.remove();
+    void spin();
+  });
+  start.disabled = !positions.length;
+  actions.append(start);
+  screen(h('h2', { textContent: '体位ルーレット' }), result, link, actions, h('p', { className: 'note', textContent: '二人ともしたいときだけ。やめるのはいつでもOKです。' }), button('一覧を編集', () => positionEditor(() => positionScreen(pass, back)), 'sub'), button('やめる', back, 'sub'));
+}
+
+function positionEditor(back: () => void) {
+  const input = h('textarea', { rows: 5, placeholder: '追加する名前(1行に1件)' });
+  const update = (next: string[]) => {
+    try {
+      setPositions(next);
+    } catch {
+      alert('保存できませんでした。');
+    }
+    positionEditor(back);
+  };
+  screen(
+    h('h2', { textContent: '体位の一覧' }),
+    input,
+    button('追加', () => {
+      const added = input.value.split('\n').map((l) => l.trim()).filter(Boolean);
+      if (added.length) update([...new Set([...positions, ...added])]);
+    }),
+    h('ul', {}, ...positions.map((p) => h('li', {}, h('span', { textContent: p }), button('削除', () => update(positions.filter((x) => x !== p)), 'sub')))),
+    button('もどる', back, 'sub'),
+  );
 }
 
 // ---------- S8 お題の編集 ----------
@@ -435,6 +505,10 @@ function editorScreen(filter: Filter = { kind: 'odai', level: 1 }) {
     h('div', { className: 'choices' }, button('1件追加', () => cardForm(filter)), button('まとめて貼り付け', () => bulkForm(filter))),
     h('div', { className: 'choices' }, button('書き出し', exportFile, 'sub'), button('読み込み', () => file.click(), 'sub'), button('もどる', homeScreen, 'sub')),
     file,
+    button('お題を初期化', () => {
+      if (!confirm('すべてのお題と罰を最初の状態に戻します。自作は削除され、元に戻せません。残したい場合は先に「書き出し」をしてください。初期化しますか?')) return;
+      if (persist({})) editorScreen(filter);
+    }, 'sub'),
     h('p', { className: 'note', textContent: `${cards.length}件(${name('m')}専用・${name('f')}専用を含む)。{you} は相手の名前になります。` }),
     h(
       'ul',
@@ -518,7 +592,7 @@ function bulkForm(filter: Filter) {
 }
 
 function exportFile() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'night-dice', overrides }, null, 2)], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'night-dice', overrides, positions }, null, 2)], { type: 'application/json' }));
   h('a', { href: url, download: 'night-dice-backup.json' }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -527,7 +601,10 @@ async function importFile(input: HTMLInputElement, filter: Filter) {
   const f = input.files?.[0];
   if (!f) return;
   try {
-    const data = validateOverrides(JSON.parse(await f.text()));
+    const json = JSON.parse(await f.text());
+    const data = validateOverrides(json);
+    const list: unknown = (json as { positions?: unknown }).positions;
+    if (Array.isArray(list) && list.every((v) => typeof v === 'string')) setPositions(list);
     // 同じIDは読み込んだ内容で上書き
     if (persist({ ...overrides, ...data })) alert('読み込みました。');
   } catch (e) {

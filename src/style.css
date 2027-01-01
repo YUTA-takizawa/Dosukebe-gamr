@@ -15,6 +15,7 @@ fieldset { border: 1px solid #6d3a58; border-radius: 12px; }
 button.on { outline: 2px solid #fff; }
 .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .check { flex-direction: row; align-items: center; gap: 8px; background: #2a1220; padding: 10px; border-radius: 10px; }
+.link { text-align: center; color: #ff9ab5; padding: 0.7em; border: 1px solid #6d3a58; border-radius: 12px; }
 .dots { text-align: center; font-size: 2em; letter-spacing: 0.4em; }
 .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 300px; width: 100%; margin: 0 auto; }
 .keypad button { font-size: 1.5em; }
