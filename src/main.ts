@@ -7,6 +7,13 @@ import { KINDS, LEVELS, NG_TAGS, WHO, type Card, type Gender, type Kind, type Le
 // 公開コードから読めるため保護にはならない(目隠し用)
 const PASSCODE = '0000';
 
+// 体位の参考ページ。空の間はボタンを出さない
+const REFERENCE_URL: string = '';
+
+/** Chromeのテキストフラグメントで、ページ内の同じ名前まで移動する。 */
+const referenceLink = (word: string) =>
+  h('a', { className: 'link', textContent: '参考ページで見る', href: `${REFERENCE_URL.split('#')[0]}#:~:text=${encodeURIComponent(word).replaceAll('-', '%2D')}`, target: '_blank', rel: 'noopener noreferrer' });
+
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
 type Child = Node | string | false | null | undefined;
@@ -405,10 +412,12 @@ function goalScreen(winner: Gender) {
 function positionScreen(pass: Record<Gender, number>, back: () => void) {
   const result = h('p', { className: 'big', textContent: '?' });
   const actions = h('div', { className: 'choices' });
+  const link = h('div', { className: 'choices' });
   let spinning = false;
   const spin = async () => {
     spinning = true;
     actions.replaceChildren();
+    link.replaceChildren();
     for (let i = 0; i < 16; i++) {
       result.textContent = pick(positions);
       effect([600], 10);
@@ -417,6 +426,7 @@ function positionScreen(pass: Record<Gender, number>, back: () => void) {
     }
     effect([660, 880, 1100], [100, 50, 200]);
     spinning = false;
+    if (REFERENCE_URL) link.replaceChildren(referenceLink(result.textContent!));
     actions.replaceChildren(
       ...(['m', 'f'] as const)
         .filter((g) => pass[g] > 0)
@@ -435,11 +445,11 @@ function positionScreen(pass: Record<Gender, number>, back: () => void) {
   });
   start.disabled = !positions.length;
   actions.append(start);
-  screen(h('h2', { textContent: '体位ルーレット' }), result, actions, h('p', { className: 'note', textContent: '二人ともしたいときだけ。やめるのはいつでもOKです。' }), button('一覧を編集', () => positionEditor(() => positionScreen(pass, back)), 'sub'), button('やめる', back, 'sub'));
+  screen(h('h2', { textContent: '体位ルーレット' }), result, link, actions, h('p', { className: 'note', textContent: '二人ともしたいときだけ。やめるのはいつでもOKです。' }), button('一覧を編集', () => positionEditor(() => positionScreen(pass, back)), 'sub'), button('やめる', back, 'sub'));
 }
 
 function positionEditor(back: () => void) {
-  const input = h('input', { maxLength: 20, placeholder: '追加する名前' });
+  const input = h('textarea', { rows: 5, placeholder: '追加する名前(1行に1件)' });
   const update = (next: string[]) => {
     try {
       setPositions(next);
@@ -452,8 +462,8 @@ function positionEditor(back: () => void) {
     h('h2', { textContent: '体位の一覧' }),
     input,
     button('追加', () => {
-      const v = input.value.trim();
-      if (v && !positions.includes(v)) update([...positions, v]);
+      const added = input.value.split('\n').map((l) => l.trim()).filter(Boolean);
+      if (added.length) update([...new Set([...positions, ...added])]);
     }),
     h('ul', {}, ...positions.map((p) => h('li', {}, h('span', { textContent: p }), button('削除', () => update(positions.filter((x) => x !== p)), 'sub')))),
     button('もどる', back, 'sub'),
