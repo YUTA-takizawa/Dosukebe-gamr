@@ -24,6 +24,8 @@ const screen = (...children: Child[]) => {
 };
 const other = (g: Gender): Gender => (g === 'm' ? 'f' : 'm');
 const name = (g: Gender) => settings.names[g] || WHO[g];
+/** 駒の1文字。頭文字が同じ(名前が未入力など)なら男・女にする。 */
+const mark = (g: Gender) => (name('m')[0] === name('f')[0] ? (g === 'm' ? '男' : '女') : name(g)[0]);
 
 // ---------- 音と振動 ----------
 let audio: AudioContext | undefined;
@@ -208,7 +210,7 @@ function boardView(g: Game) {
     cell.style.gridArea = `${row + 1} / ${col + 1}`;
     if (g.pos[g.turn] === i) cell.classList.add('current', g.turn);
     const here = (['m', 'f'] as const).filter((p) => g.pos[p] === i);
-    if (here.length) cell.append(h('div', { className: 'pieces' }, ...here.map((p) => h('i', { className: p === g.turn && g.moving ? `${p} hop` : p, textContent: name(p).slice(0, 1) }))));
+    if (here.length) cell.append(h('div', { className: 'pieces' }, ...here.map((p) => h('i', { className: p === g.turn && g.moving ? `${p} hop` : p, textContent: mark(p) }))));
     return cell;
   });
   const board = h('div', { className: 'board' }, ...cells);
