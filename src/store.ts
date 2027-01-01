@@ -5,6 +5,7 @@ export interface Settings {
   names: { m: string; f: string };
   level: Level;
   size: 30 | 45 | 60;
+  clothes: { m: number; f: number };
   sound: boolean;
 }
 
@@ -18,7 +19,8 @@ function load<T>(key: string, fallback: T): T {
 }
 const save = (key: string, v: unknown) => localStorage.setItem(`nd.${key}`, JSON.stringify(v));
 
-export const settings = load<Settings>('settings', { names: { m: '', f: '' }, level: 1, size: 45, sound: true });
+export const settings = load<Settings>('settings', { names: { m: '', f: '' }, level: 1, size: 45, sound: true, clothes: { m: 4, f: 4 } });
+settings.clothes ??= { m: 4, f: 4 };
 export const saveSettings = () => save('settings', settings);
 
 const OLD_DEFAULTS = ['正常位', '騎乗位', '後背位', '側位', '対面座位', '背面座位', '立位', '寝バック'];
