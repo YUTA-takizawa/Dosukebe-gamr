@@ -435,6 +435,10 @@ function editorScreen(filter: Filter = { kind: 'odai', level: 1 }) {
     h('div', { className: 'choices' }, button('1件追加', () => cardForm(filter)), button('まとめて貼り付け', () => bulkForm(filter))),
     h('div', { className: 'choices' }, button('書き出し', exportFile, 'sub'), button('読み込み', () => file.click(), 'sub'), button('もどる', homeScreen, 'sub')),
     file,
+    button('お題を初期化', () => {
+      if (!confirm('すべてのお題と罰を最初の状態に戻します。自作は削除され、元に戻せません。残したい場合は先に「書き出し」をしてください。初期化しますか?')) return;
+      if (persist({})) editorScreen(filter);
+    }, 'sub'),
     h('p', { className: 'note', textContent: `${cards.length}件(${name('m')}専用・${name('f')}専用を含む)。{you} は相手の名前になります。` }),
     h(
       'ul',
