@@ -1,4 +1,5 @@
 import './style.css';
+import { POSITIONS } from './data/positions';
 import { allCards, newId, validateOverrides } from './cards';
 import { draw, makeBoard, NG_LIMIT, PASSES, pick, roulette, tagLabels, TILE_MARK, type Tile } from './game';
 import { overrides, positions, saveSettings, setOverrides, setPositions, settings } from './store';
@@ -10,9 +11,13 @@ const PASSCODE = '0000';
 // 体位の参考ページ。空の間はボタンを出さない
 const REFERENCE_URL: string = 'https://shc.lovecosmetic.jp/jiten_teku.html';
 
-/** Chromeのテキストフラグメントで、ページ内の同じ名前まで移動する。 */
-const referenceLink = (word: string) =>
-  h('a', { className: 'link', textContent: '参考ページで見る', href: `${REFERENCE_URL.split('#')[0]}#:~:text=${encodeURIComponent(word).replaceAll('-', '%2D')}`, target: '_blank', rel: 'noopener noreferrer' });
+/** Chromeのテキストフラグメントで移動する。名前は索引にも出るので、番号付きの見出し「（１）名前」を指す。 */
+const referenceLink = (word: string) => {
+  const no = POSITIONS.indexOf(word) + 1;
+  const wide = String(no).replace(/\d/g, (d) => String.fromCharCode(d.charCodeAt(0) + 0xfee0));
+  const target = no ? `（${wide}）${word}` : word;
+  return h('a', { className: 'link', textContent: '参考ページで見る', href: `${REFERENCE_URL}#:~:text=${encodeURIComponent(target).replaceAll('-', '%2D')}`, target: '_blank', rel: 'noopener noreferrer' });
+};
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
@@ -465,6 +470,9 @@ function positionEditor(back: () => void) {
       const added = input.value.split('\n').map((l) => l.trim()).filter(Boolean);
       if (added.length) update([...new Set([...positions, ...added])]);
     }),
+    button('四十八手の一覧に戻す', () => {
+      if (confirm('一覧を四十八手だけに戻します。追加した名前は消えます。よろしいですか?')) update([...POSITIONS]);
+    }, 'sub'),
     h('ul', {}, ...positions.map((p) => h('li', {}, h('span', { textContent: p }), button('削除', () => update(positions.filter((x) => x !== p)), 'sub')))),
     button('もどる', back, 'sub'),
   );
