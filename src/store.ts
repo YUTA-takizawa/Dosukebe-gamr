@@ -1,3 +1,4 @@
+import { POSITIONS } from './data/positions';
 import type { Card, Level } from './types';
 
 export interface Settings {
@@ -20,8 +21,7 @@ const save = (key: string, v: unknown) => localStorage.setItem(`nd.${key}`, JSON
 export const settings = load<Settings>('settings', { names: { m: '', f: '' }, level: 1, size: 45, sound: true });
 export const saveSettings = () => save('settings', settings);
 
-const DEFAULT_POSITIONS = ['正常位', '騎乗位', '後背位', '側位', '対面座位', '背面座位', '立位', '寝バック'];
-export let positions = load<string[]>('positions', DEFAULT_POSITIONS);
+export let positions = load<string[]>('positions', POSITIONS);
 export function setPositions(next: string[]) {
   save('positions', next);
   positions = next;
