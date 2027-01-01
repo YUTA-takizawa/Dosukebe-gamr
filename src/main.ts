@@ -1,8 +1,9 @@
+import { registerSW } from 'virtual:pwa-register';
 import './style.css';
 import { POSITIONS } from './data/positions';
 import { allCards, newId, validateOverrides } from './cards';
 import { draw, makeBoard, NG_LIMIT, PASSES, pick, roulette, tagLabels, TILE_MARK, type Tile } from './game';
-import { overrides, positions, saveSettings, setOverrides, setPositions, settings } from './store';
+import { overrides, positions, saveSettings, setOverrides, setPositions, settings, upgradePositions } from './store';
 import { KINDS, LEVELS, NG_TAGS, WHO, type Card, type Gender, type Kind, type Level, type Tag, type Who } from './types';
 
 // 公開コードから読めるため保護にはならない(目隠し用)
@@ -612,7 +613,7 @@ async function importFile(input: HTMLInputElement, filter: Filter) {
     const json = JSON.parse(await f.text());
     const data = validateOverrides(json);
     const list: unknown = (json as { positions?: unknown }).positions;
-    if (Array.isArray(list) && list.every((v) => typeof v === 'string')) setPositions(list);
+    if (Array.isArray(list) && list.every((v) => typeof v === 'string')) setPositions(upgradePositions(list));
     // 同じIDは読み込んだ内容で上書き
     if (persist({ ...overrides, ...data })) alert('読み込みました。');
   } catch (e) {
@@ -621,4 +622,6 @@ async function importFile(input: HTMLInputElement, filter: Filter) {
   editorScreen(filter);
 }
 
+// 新しい版があれば読み込み直す
+registerSW({ immediate: true });
 passcodeScreen();
