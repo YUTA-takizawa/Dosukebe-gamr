@@ -1,4 +1,5 @@
 import { BATSU, ODAI } from './data/cards';
+import { THEME_ODAI, type Theme } from './data/extra';
 import { NG_TAGS, type Card, type Kind, type Level, type Tag, type Who } from './types';
 
 const hash = (s: string) => {
@@ -7,7 +8,7 @@ const hash = (s: string) => {
   return h.toString(36);
 };
 
-function parse(kind: Kind, src: Record<Level, string>): Card[] {
+function parse(kind: Kind, src: Record<Level, string>, theme?: Theme): Card[] {
   return ([1, 2, 3] as const).flatMap((level) =>
     src[level]
       .trim()
@@ -15,12 +16,16 @@ function parse(kind: Kind, src: Record<Level, string>): Card[] {
       .map((line) => {
         const [head, text] = line.split('|');
         const [tags, by, sec] = head.split('/');
-        return { id: hash(`${kind}${level}${text}`), kind, level, text, tags: [...tags] as Tag[], by: by as Who, sec: Number(sec ?? 0) };
+        return { theme, id: hash(`${theme ?? ''}${kind}${level}${text}`), kind, level, text, tags: [...tags] as Tag[], by: by as Who, sec: Number(sec ?? 0) };
       }),
   );
 }
 
-export const BUILTIN: Card[] = [...parse('odai', ODAI), ...parse('batsu', BATSU)];
+export const BUILTIN: Card[] = [
+  ...parse('odai', ODAI),
+  ...parse('batsu', BATSU),
+  ...(Object.keys(THEME_ODAI) as Theme[]).flatMap((t) => parse('odai', THEME_ODAI[t], t)),
+];
 
 /** 初期カードに、編集(上書き)・削除(null)を反映する。自作カードもoverridesに入る。 */
 export function allCards(overrides: Record<string, Card | null>): Card[] {
