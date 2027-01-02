@@ -13,6 +13,7 @@ export const NG_TAGS = {
   e: '目隠し',
   c: 'コスプレ',
   x: 'セックス',
+  b: '拘束',
 } as const;
 export type Tag = keyof typeof NG_TAGS;
 
@@ -29,4 +30,6 @@ export interface Card {
   by: Who;
   sec: number;
   custom?: boolean;
+  /** 指定があれば、その舞台でだけ出る */
+  theme?: 'home' | 'onsen' | 'hotel';
 }
